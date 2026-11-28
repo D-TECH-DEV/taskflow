@@ -1,0 +1,62 @@
+name: NestJS CI
+
+"on":
+  workflow_call:
+    inputs:
+      node-version:
+        description: 'Node.js version to use'
+        required: false
+        default: '22'
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  nestjs-ci:
+    name: NestJS CI Pipeline
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ inputs.node-version }}
+          cache: 'npm'
+
+      - name: Verify package-lock.json presence
+        run: |
+          if [ ! -f package-lock.json ]; then
+            echo "::error::package-lock.json is missing. A lockfile is required for deterministic CI builds with npm ci."
+            exit 1
+          fi
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run automated tests
+        run: |
+          if node -e "const p = require('./package.json'); process.exit(p.scripts && p.scripts.test ? 0 : 1)" 2>/dev/null; then
+            npm test
+          else
+            echo "::notice::No 'test' script found in package.json. Automated tests skipped."
+          fi
+
+      - name: Build application
+        run: |
+          if node -e "const p = require('./package.json'); process.exit(p.scripts && p.scripts.build ? 0 : 1)" 2>/dev/null; then
+            npm run build
+          else
+            echo "::notice::No 'build' script found in package.json. Application build skipped."
+          fi
+
+      - name: Check code style and lint (ESLint)
+        run: |
+          if node -e "const p = require('./package.json'); process.exit(p.scripts && p.scripts.lint ? 0 : 1)" 2>/dev/null; then
+            npm run lint
+          else
+            echo "::notice::No 'lint' script found in package.json. Code linting skipped."
+          fi

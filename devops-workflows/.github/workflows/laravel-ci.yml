@@ -1,0 +1,73 @@
+name: Laravel CI
+
+"on":
+  workflow_call:
+    inputs:
+      php-version:
+        description: 'PHP version to use'
+        required: false
+        default: '8.4'
+        type: string
+      run-pint:
+        description: 'Whether to run Laravel Pint code style check'
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  laravel-ci:
+    name: Laravel CI Pipeline
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@v4
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ inputs.php-version }}
+          extensions: mbstring, xml, ctype, iconv, zip
+          coverage: none
+
+      - name: Validate Composer files
+        run: composer validate --strict --check-lock
+
+      - name: Get Composer cache directory
+        id: composer-cache
+        run: echo "dir=$(composer config cache-files-dir)" >> $GITHUB_OUTPUT
+
+      - name: Cache Composer dependencies
+        uses: actions/cache@v4
+        with:
+          path: ${{ steps.composer-cache.outputs.dir }}
+          key: ${{ runner.os }}-composer-${{ hashFiles('**/composer.lock') }}
+          restore-keys: ${{ runner.os }}-composer-
+
+      - name: Install Composer dependencies
+        run: composer install --prefer-dist --no-interaction --no-progress
+
+      - name: Prepare Laravel environment
+        run: |
+          if [ -f .env.example ] && [ ! -f .env ]; then
+            cp .env.example .env
+          fi
+          if [ ! -f .env ]; then
+            touch .env
+          fi
+          php artisan key:generate --ansi
+
+      - name: Run automated tests
+        run: php artisan test
+
+      - name: Check code style (Pint)
+        if: ${{ inputs.run-pint }}
+        run: |
+          if [ -f vendor/bin/pint ]; then
+            vendor/bin/pint --test
+          else
+            echo "::notice::Laravel Pint binary not found in vendor/bin/pint. Code style check skipped."
+          fi

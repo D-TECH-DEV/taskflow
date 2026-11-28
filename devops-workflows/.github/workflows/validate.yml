@@ -1,0 +1,104 @@
+name: Validate Repository
+
+"on":
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Lint & Validate Workflows
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@v4
+
+      - name: Validate YAML syntax and workflow structure
+        run: |
+          python3 - << 'EOF'
+          import sys
+          import os
+          import yaml
+
+          workflow_dir = ".github/workflows"
+          reusable_workflows = ["laravel-ci.yml", "nestjs-ci.yml"]
+          required_docs = ["README.md", "docs/standard-ci.md", "docs/usage.md"]
+          errors = []
+
+          print("--- 1. Validating documentation files ---")
+          for doc in required_docs:
+              if not os.path.isfile(doc):
+                  errors.append(f"Missing documentation file: {doc}")
+              elif os.path.getsize(doc) == 0:
+                  errors.append(f"Empty documentation file: {doc}")
+              else:
+                  print(f"  OK: {doc}")
+
+          print("\n--- 2. Validating YAML syntax and workflow schemas ---")
+          if not os.path.isdir(workflow_dir):
+              sys.exit(f"Error: {workflow_dir} directory not found")
+
+          for filename in os.listdir(workflow_dir):
+              if not (filename.endswith(".yml") or filename.endswith(".yaml")):
+                  continue
+
+              filepath = os.path.join(workflow_dir, filename)
+              print(f"Checking {filepath}...")
+
+              try:
+                  with open(filepath, "r", encoding="utf-8") as f:
+                      content = yaml.safe_load(f)
+              except Exception as e:
+                  errors.append(f"Invalid YAML syntax in {filepath}: {e}")
+                  continue
+
+              if not isinstance(content, dict):
+                  errors.append(f"Root of {filepath} must be a mapping/dict")
+                  continue
+
+              if "name" not in content:
+                  errors.append(f"{filepath} is missing a top-level 'name' property")
+
+              if "jobs" not in content or not isinstance(content["jobs"], dict):
+                  errors.append(f"{filepath} must contain a 'jobs' mapping")
+
+              # If it is one of the reusable workflows, verify workflow_call trigger
+              if filename in reusable_workflows:
+                  triggers = content.get("on") if "on" in content else content.get(True, {})
+                  if isinstance(triggers, dict):
+                      if "workflow_call" not in triggers:
+                          errors.append(f"Reusable workflow {filepath} must define 'on.workflow_call'")
+                      else:
+                          wf_call = triggers.get("workflow_call") or {}
+                          inputs = wf_call.get("inputs", {})
+                          for inp_name, inp_def in inputs.items():
+                              if "type" not in inp_def:
+                                  errors.append(f"{filepath}: input '{inp_name}' missing 'type'")
+                              if "description" not in inp_def:
+                                  errors.append(f"{filepath}: input '{inp_name}' missing 'description'")
+                  elif triggers != "workflow_call":
+                      errors.append(f"Reusable workflow {filepath} must trigger on 'workflow_call'")
+
+                  # Ensure permissions: contents: read is defined
+                  perms = content.get("permissions")
+                  if perms != {"contents": "read"} and perms != "read-all":
+                      errors.append(f"{filepath} should define minimal 'permissions: contents: read'")
+
+          print("\n--- Validation summary ---")
+          if errors:
+              print(f"FAILED with {len(errors)} error(s):")
+              for err in errors:
+                  print(f"  - {err}")
+              sys.exit(1)
+
+          print("All workflows and documentation files validated successfully!")
+          EOF
